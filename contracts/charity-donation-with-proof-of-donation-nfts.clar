@@ -11,6 +11,11 @@
 (define-constant err-already-exists (err u105))
 (define-constant err-invalid-donation (err u106))
 
+(define-constant milestone-bronze u1000000)
+(define-constant milestone-silver u10000000)
+(define-constant milestone-gold u100000000)
+(define-constant milestone-platinum u1000000000)
+
 (define-data-var last-token-id uint u0)
 (define-data-var total-donations uint u0)
 (define-data-var charity-count uint u0)
@@ -59,6 +64,17 @@
 
 (define-map token-uris { token-id: uint } { uri: (optional (string-ascii 256)) })
 
+(define-map donor-milestones
+    { donor: principal }
+    {
+        bronze-achieved: bool,
+        silver-achieved: bool,
+        gold-achieved: bool,
+        platinum-achieved: bool,
+        highest-milestone: (string-ascii 16)
+    }
+)
+
 (define-read-only (get-last-token-id)
     (ok (var-get last-token-id))
 )
@@ -77,6 +93,53 @@
         (nft-transfer? donation-proof token-id sender recipient)
     )
 )
+
+(define-private (check-and-update-milestones (donor principal) (new-total uint))
+    (let
+        (
+            (current-milestones (default-to 
+                { 
+                    bronze-achieved: false, 
+                    silver-achieved: false, 
+                    gold-achieved: false, 
+                    platinum-achieved: false,
+                    highest-milestone: "none" 
+                }
+                (map-get? donor-milestones { donor: donor })
+            ))
+            (is-bronze (>= new-total milestone-bronze))
+            (is-silver (>= new-total milestone-silver))
+            (is-gold (>= new-total milestone-gold))
+            (is-platinum (>= new-total milestone-platinum))
+            (new-highest (if is-platinum "platinum"
+                           (if is-gold "gold"
+                             (if is-silver "silver"
+                               (if is-bronze "bronze" "none")))))
+        )
+        (map-set donor-milestones
+            { donor: donor }
+            {
+                bronze-achieved: is-bronze,
+                silver-achieved: is-silver,
+                gold-achieved: is-gold,
+                platinum-achieved: is-platinum,
+                highest-milestone: new-highest
+            }
+        )
+        new-highest
+    )
+)
+
+(define-private (get-milestone-nft-uri (milestone-tier (string-ascii 16)))
+    (if (is-eq milestone-tier "platinum")
+        "donation-proof-platinum"
+        (if (is-eq milestone-tier "gold")
+            "donation-proof-gold"
+            (if (is-eq milestone-tier "silver")
+                "donation-proof-silver"
+                (if (is-eq milestone-tier "bronze")
+                    "donation-proof-bronze"
+                    "donation-proof-nft")))))
 
 (define-public (register-charity 
     (name (string-ascii 64))
@@ -188,9 +251,16 @@
             }
         )
         
-        (map-set token-uris
-            { token-id: new-token-id }
-            { uri: (some "donation-proof-nft") }
+        (let
+            (
+                (new-total (+ (get total-donated donor-overall) amount))
+                (milestone-tier (check-and-update-milestones tx-sender new-total))
+                (nft-uri (get-milestone-nft-uri milestone-tier))
+            )
+            (map-set token-uris
+                { token-id: new-token-id }
+                { uri: (some nft-uri) }
+            )
         )
         
         (var-set last-token-id new-token-id)
@@ -229,5 +299,18 @@
         total-donations: (var-get total-donations),
         charity-count: (var-get charity-count),
         total-nfts-minted: (var-get last-token-id)
+    }
+)
+
+(define-read-only (get-donor-milestones (donor principal))
+    (map-get? donor-milestones { donor: donor })
+)
+
+(define-read-only (get-milestone-requirements)
+    {
+        bronze: milestone-bronze,
+        silver: milestone-silver,
+        gold: milestone-gold,
+        platinum: milestone-platinum
     }
 )
