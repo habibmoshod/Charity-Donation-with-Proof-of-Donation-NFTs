@@ -14,6 +14,7 @@
 (define-constant err-campaign-ended (err u108))
 (define-constant err-invalid-campaign (err u109))
 (define-constant err-not-charity-owner (err u110))
+(define-constant err-contract-paused (err u111))
 
 (define-constant milestone-bronze u1000000)
 (define-constant milestone-silver u10000000)
@@ -24,6 +25,7 @@
 (define-data-var total-donations uint u0)
 (define-data-var charity-count uint u0)
 (define-data-var campaign-count uint u0)
+(define-data-var paused bool false)
 
 (define-map charities
     { charity-id: uint }
@@ -223,6 +225,7 @@
             (campaign-id (+ (var-get campaign-count) u1))
             (deadline (+ stacks-block-height duration-blocks))
         )
+        (asserts! (not (var-get paused)) err-contract-paused)
         (asserts! (is-eq tx-sender (get wallet charity)) err-not-charity-owner)
         (asserts! (> goal-amount u0) err-invalid-campaign)
         (asserts! (> duration-blocks u0) err-invalid-campaign)
@@ -286,6 +289,7 @@
             ))
             (is-first-campaign-donor (is-none (map-get? campaign-donations { campaign-id: campaign-id, donation-id: donation-id })))
         )
+        (asserts! (not (var-get paused)) err-contract-paused)
         (asserts! (get is-active campaign) err-campaign-ended)
         (asserts! (<= stacks-block-height (get deadline campaign)) err-campaign-ended)
         (asserts! (> amount u0) err-invalid-donation)
@@ -383,6 +387,7 @@
                 (map-get? donor-stats { donor: tx-sender })
             ))
         )
+        (asserts! (not (var-get paused)) err-contract-paused)
         
         (asserts! (get is-active charity) err-charity-not-active)
         (asserts! (> amount u0) err-invalid-donation)
@@ -523,5 +528,17 @@
     (match (map-get? campaigns { campaign-id: campaign-id })
         campaign (ok (>= (get total-raised campaign) (get goal-amount campaign)))
         err-campaign-not-found
+    )
+)
+
+(define-read-only (get-paused)
+    (var-get paused)
+)
+
+(define-public (set-pause (new-state bool))
+    (begin
+        (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+        (var-set paused new-state)
+        (ok new-state)
     )
 )
