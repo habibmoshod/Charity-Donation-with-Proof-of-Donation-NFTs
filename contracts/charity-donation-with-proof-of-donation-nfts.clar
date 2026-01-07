@@ -82,6 +82,11 @@
     }
 )
 
+(define-map charity-managers
+    { charity-id: uint, manager: principal }
+    { active: bool }
+)
+
 (define-map campaigns
     { campaign-id: uint }
     {
@@ -121,6 +126,18 @@
     )
 )
 
+(define-public (set-token-uri (token-id uint) (uri (optional (string-ascii 256))))
+    (let
+        (
+            (owner (nft-get-owner? donation-proof token-id))
+        )
+        (asserts! (is-some owner) err-not-token-owner)
+        (asserts! (is-eq tx-sender (unwrap! owner err-not-token-owner)) err-not-token-owner)
+        (map-set token-uris { token-id: token-id } { uri: uri })
+        (ok true)
+    )
+)
+
 (define-private (check-and-update-milestones (donor principal) (new-total uint))
     (let
         (
@@ -154,6 +171,13 @@
             }
         )
         new-highest
+    )
+)
+
+(define-read-only (is-charity-manager (charity-id uint) (manager principal))
+    (match (map-get? charity-managers { charity-id: charity-id, manager: manager })
+        entry (get active entry)
+        false
     )
 )
 
@@ -197,6 +221,20 @@
     )
 )
 
+(define-public (set-charity-manager (charity-id uint) (manager principal) (active bool))
+    (let
+        (
+            (charity (unwrap! (map-get? charities { charity-id: charity-id }) err-charity-not-found))
+        )
+        (asserts! (is-eq tx-sender (get wallet charity)) err-not-charity-owner)
+        (map-set charity-managers
+            { charity-id: charity-id, manager: manager }
+            { active: active }
+        )
+        (ok true)
+    )
+)
+
 (define-public (update-charity-status (charity-id uint) (active bool))
     (let
         (
@@ -226,7 +264,7 @@
             (deadline (+ stacks-block-height duration-blocks))
         )
         (asserts! (not (var-get paused)) err-contract-paused)
-        (asserts! (is-eq tx-sender (get wallet charity)) err-not-charity-owner)
+        (asserts! (or (is-eq tx-sender (get wallet charity)) (is-charity-manager charity-id tx-sender)) err-not-charity-owner)
         (asserts! (> goal-amount u0) err-invalid-campaign)
         (asserts! (> duration-blocks u0) err-invalid-campaign)
         
@@ -256,7 +294,7 @@
             (campaign (unwrap! (map-get? campaigns { campaign-id: campaign-id }) err-campaign-not-found))
             (charity (unwrap! (map-get? charities { charity-id: (get charity-id campaign) }) err-charity-not-found))
         )
-        (asserts! (is-eq tx-sender (get wallet charity)) err-not-charity-owner)
+        (asserts! (or (is-eq tx-sender (get wallet charity)) (is-charity-manager (get charity-id campaign) tx-sender)) err-not-charity-owner)
         
         (map-set campaigns
             { campaign-id: campaign-id }
