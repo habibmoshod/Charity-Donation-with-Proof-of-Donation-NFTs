@@ -107,6 +107,11 @@
     { amount: uint, donor: principal }
 )
 
+(define-map matching-pools
+    { campaign-id: uint }
+    { balance: uint }
+)
+
 (define-read-only (get-last-token-id)
     (ok (var-get last-token-id))
 )
@@ -304,6 +309,30 @@
     )
 )
 
+(define-public (add-matching-funds (campaign-id uint) (amount uint))
+    (let
+        (
+            (campaign (unwrap! (map-get? campaigns { campaign-id: campaign-id }) err-campaign-not-found))
+            (current-balance (get balance (default-to { balance: u0 } (map-get? matching-pools { campaign-id: campaign-id }))))
+        )
+        (asserts! (not (var-get paused)) err-contract-paused)
+        (asserts! (get is-active campaign) err-campaign-ended)
+        (asserts! (> amount u0) err-invalid-donation)
+        
+        (try! (stx-transfer? amount tx-sender (as-contract tx-sender)))
+        
+        (map-set matching-pools
+            { campaign-id: campaign-id }
+            { balance: (+ current-balance amount) }
+        )
+        (ok true)
+    )
+)
+
+(define-read-only (get-matching-pool-balance (campaign-id uint))
+    (default-to u0 (get balance (map-get? matching-pools { campaign-id: campaign-id })))
+)
+
 (define-public (donate-to-campaign
     (campaign-id uint)
     (amount uint)
@@ -326,6 +355,9 @@
                 (map-get? donor-stats { donor: tx-sender })
             ))
             (is-first-campaign-donor (is-none (map-get? campaign-donations { campaign-id: campaign-id, donation-id: donation-id })))
+            (match-balance (get balance (default-to { balance: u0 } (map-get? matching-pools { campaign-id: campaign-id }))))
+            (match-amount (if (>= match-balance amount) amount match-balance))
+            (total-campaign-credit (+ amount match-amount))
         )
         (asserts! (not (var-get paused)) err-contract-paused)
         (asserts! (get is-active campaign) err-campaign-ended)
@@ -333,6 +365,18 @@
         (asserts! (> amount u0) err-invalid-donation)
         
         (try! (stx-transfer? amount tx-sender charity-wallet))
+        
+        (if (> match-amount u0)
+            (begin
+                (try! (as-contract (stx-transfer? match-amount tx-sender charity-wallet)))
+                (map-set matching-pools
+                    { campaign-id: campaign-id }
+                    { balance: (- match-balance match-amount) }
+                )
+            )
+            false
+        )
+        
         (try! (nft-mint? donation-proof new-token-id tx-sender))
         
         (map-set donations
@@ -355,14 +399,14 @@
         (map-set campaigns
             { campaign-id: campaign-id }
             (merge campaign { 
-                total-raised: (+ (get total-raised campaign) amount),
+                total-raised: (+ (get total-raised campaign) total-campaign-credit),
                 donor-count: (if is-first-campaign-donor (+ (get donor-count campaign) u1) (get donor-count campaign))
             })
         )
         
         (map-set charities
             { charity-id: charity-id }
-            (merge charity { total-raised: (+ (get total-raised charity) amount) })
+            (merge charity { total-raised: (+ (get total-raised charity) total-campaign-credit) })
         )
         
         (map-set charity-donors
